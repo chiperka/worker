@@ -53,6 +53,7 @@ type LogCollector struct {
 	interval  time.Duration
 
 	stopCh  chan struct{} // closed once to signal run() to exit
+	kickCh  chan struct{} // asks run() for an early flush
 	doneCh  chan struct{} // closed when run() has exited
 	flushWg sync.WaitGroup
 	stopped bool
@@ -68,6 +69,7 @@ func NewLogCollector(sender LogSender, jobID string, startTime time.Time) *LogCo
 		interval:  DefaultFlushInterval,
 		buf:       make([]LogEntry, 0, 256), // pre-allocate for typical job
 		stopCh:    make(chan struct{}),
+		kickCh:    make(chan struct{}, 1),
 		doneCh:    make(chan struct{}),
 	}
 	go c.run()
@@ -86,6 +88,8 @@ func (c *LogCollector) run() {
 
 		select {
 		case <-time.After(interval):
+			c.flush()
+		case <-c.kickCh:
 			c.flush()
 		case <-c.stopCh:
 			return
@@ -126,6 +130,15 @@ func (c *LogCollector) Log(level, action, service, message, step string) {
 // Use this on step transitions (step_complete, step_fail) for timely delivery.
 func (c *LogCollector) Flush() {
 	c.flush()
+}
+
+// FlushSoon asks the background loop to flush now and returns at once, so a
+// step transition never waits for the cloud.
+func (c *LogCollector) FlushSoon() {
+	select {
+	case c.kickCh <- struct{}{}:
+	default:
+	}
 }
 
 // Stop flushes remaining logs and stops the background loop.

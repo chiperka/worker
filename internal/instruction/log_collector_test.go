@@ -368,3 +368,39 @@ func TestLogCollector_LevelAndFields(t *testing.T) {
 		t.Errorf("unexpected entry: %+v", e2)
 	}
 }
+
+func TestFlushSoonDoesNotWaitForTheSender(t *testing.T) {
+	sender := &slowSender{release: make(chan struct{})}
+	c := NewLogCollector(sender, "job", time.Now())
+	c.Log("info", "", "", "hello", "")
+	start := time.Now()
+	c.FlushSoon()
+	if time.Since(start) > 50*time.Millisecond {
+		t.Fatal("FlushSoon must return at once")
+	}
+	close(sender.release)
+	c.Stop()
+	if sender.sent() != 1 {
+		t.Fatalf("want 1 log sent, got %d", sender.sent())
+	}
+}
+
+type slowSender struct {
+	mu      sync.Mutex
+	n       int
+	release chan struct{}
+}
+
+func (s *slowSender) SendLogs(jobID string, logs []LogEntry) (time.Duration, error) {
+	<-s.release
+	s.mu.Lock()
+	s.n += len(logs)
+	s.mu.Unlock()
+	return 0, nil
+}
+
+func (s *slowSender) sent() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.n
+}
