@@ -14,6 +14,9 @@ import (
 	"chiperka-worker/internal/instruction"
 )
 
+// progressDrainTimeout bounds how long a finished job waits for queued progress.
+const progressDrainTimeout = 10 * time.Second
+
 // ExecuteJob runs a single job through the DAG executor and submits the result.
 // This is the core execution function called by each executor goroutine.
 //
@@ -70,7 +73,10 @@ func ExecuteJob(ctx context.Context, api *apiclient.Client, job *dag.Job, meta *
 	registry := instruction.DefaultRegistry()
 	dagHandlers := registry.BuildDAGHandlers(ictx)
 
-	// Progress callback: report step transitions to cloud + flush logs on completion/failure
+	// Step transitions and their logs go to the cloud in the background: with
+	// ~25 steps per test, waiting for each round trip made tests seconds longer.
+	reporter := api.NewProgressReporter(ctx, job.JobID, jobToken, workerID)
+	defer reporter.Close(progressDrainTimeout)
 	progress := func(stepName, instr string, status dag.StepStatus, result *dag.StepResult) {
 		var durationMs int64
 		var errMsg string
@@ -78,11 +84,10 @@ func ExecuteJob(ctx context.Context, api *apiclient.Client, job *dag.Job, meta *
 			durationMs = result.Duration.Milliseconds()
 			errMsg = result.Error
 		}
-		api.ReportProgress(ctx, job.JobID, jobToken, workerID, stepName, string(status), durationMs, errMsg)
+		reporter.Report(stepName, string(status), durationMs, errMsg)
 
-		// Force flush logs on step completion/failure for timely delivery
 		if status == dag.StepCompleted || status == dag.StepFailed {
-			logCollector.Flush()
+			logCollector.FlushSoon()
 		}
 	}
 
@@ -100,7 +105,8 @@ func ExecuteJob(ctx context.Context, api *apiclient.Client, job *dag.Job, meta *
 	executor := dag.NewExecutor(dagHandlers, progress)
 	resultState, err := executor.RunWithState(ctx, job, stateBag)
 
-	// Stop log collector (final flush) before submitting result
+	// Deliver queued progress and logs before submitting the result
+	reporter.Close(progressDrainTimeout)
 	logCollector.Stop()
 
 	// Build and submit result
