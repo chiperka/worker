@@ -24,6 +24,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"chiperka-worker/internal/hoststats"
 )
 
 // Client handles all HTTP communication with the Chiperka cloud API.
@@ -259,14 +261,25 @@ type HeartbeatResponse struct {
 	Commands []string `json:"commands,omitempty"`
 }
 
+// WorkerSample is one measurement of the worker's machine and its taken slots.
+type WorkerSample struct {
+	AgeMs  int64 `json:"age_ms"` // how long before the heartbeat it was taken
+	Jobs   int   `json:"jobs"`
+	Weight int   `json:"weight"`
+	hoststats.Host
+}
+
 // Heartbeat sends a heartbeat to the cloud API and returns any pending commands.
-func (c *Client) Heartbeat(ctx context.Context, workerID string, activeJobs int, currentJobID string) (*HeartbeatResponse, error) {
+func (c *Client) Heartbeat(ctx context.Context, workerID string, activeJobs int, currentJobID string, samples []WorkerSample) (*HeartbeatResponse, error) {
 	body := map[string]interface{}{
 		"id":           workerID,
 		"active_tests": activeJobs,
 	}
 	if currentJobID != "" {
 		body["current_run_id"] = currentJobID
+	}
+	if len(samples) > 0 {
+		body["samples"] = samples
 	}
 
 	var resp HeartbeatResponse

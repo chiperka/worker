@@ -123,6 +123,8 @@ func Run(cfg Config, logger *slog.Logger) error {
 	// Heartbeat goroutine — also processes per-job cancellation commands from cloud.
 	// When the cloud wants to cancel a running job, it queues a "cancel:{jobID}" command
 	// that arrives in the heartbeat response. The worker cancels that job's context.
+	var samples sampleBuffer
+	go collectSamples(hardCtx, state, &samples)
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
@@ -131,11 +133,13 @@ func Run(cfg Config, logger *slog.Logger) error {
 			case <-hardCtx.Done():
 				return
 			case <-ticker.C:
-				resp, err := api.Heartbeat(hardCtx, cfg.WorkerID, state.Count(), state.FirstJobID())
+				now := time.Now()
+				resp, err := api.Heartbeat(hardCtx, cfg.WorkerID, state.Count(), state.FirstJobID(), samples.pending(now))
 				if err != nil {
 					logger.Warn("heartbeat failed", "error", err)
 					continue
 				}
+				samples.sent(now)
 				// Process commands from cloud (e.g. per-job cancellation)
 				for _, cmd := range resp.Commands {
 					if strings.HasPrefix(cmd, "cancel:") {

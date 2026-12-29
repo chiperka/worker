@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"chiperka-worker/internal/instruction"
+
+	"chiperka-worker/internal/hoststats"
 )
 
 // --------------------------------------------------------------------------
@@ -379,7 +381,7 @@ func TestRegister_AdoptsIssuedToken(t *testing.T) {
 	if lastAuth != "Bearer join-secret" {
 		t.Errorf("register should use the join token, got %q", lastAuth)
 	}
-	c.Heartbeat(context.Background(), "wj-1", 0, "")
+	c.Heartbeat(context.Background(), "wj-1", 0, "", nil)
 	if lastAuth != "Bearer spt_issued" {
 		t.Errorf("later calls should use the issued token, got %q", lastAuth)
 	}
@@ -458,6 +460,13 @@ func TestHeartbeat_Success(t *testing.T) {
 		if body["id"] != "w-1" {
 			t.Errorf("expected worker id w-1, got %v", body["id"])
 		}
+		samples, _ := body["samples"].([]interface{})
+		if len(samples) != 1 {
+			t.Fatalf("expected 1 sample, got %v", body["samples"])
+		}
+		if s := samples[0].(map[string]interface{}); s["age_ms"] != 1500.0 || s["jobs"] != 2.0 || s["cpu_pct"] != 42.5 {
+			t.Errorf("unexpected sample: %v", s)
+		}
 		json.NewEncoder(w).Encode(HeartbeatResponse{
 			Status:   "ok",
 			Commands: []string{"shutdown"},
@@ -466,7 +475,7 @@ func TestHeartbeat_Success(t *testing.T) {
 	defer srv.Close()
 
 	c := New(srv.URL, "token", nil)
-	resp, err := c.Heartbeat(context.Background(), "w-1", 2, "job-55")
+	resp, err := c.Heartbeat(context.Background(), "w-1", 2, "job-55", []WorkerSample{{AgeMs: 1500, Jobs: 2, Host: hoststats.Host{CPUPct: 42.5}}})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
