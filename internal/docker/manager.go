@@ -623,6 +623,11 @@ func parseDurationOrDefault(s string, def time.Duration) time.Duration {
 	return d
 }
 
+// serviceShmSize is the size limit of /dev/shm in service containers. Docker's
+// default of 64 MB is too small for a database that keeps its data there. Only
+// what a container really writes takes memory.
+const serviceShmSize = 256 << 20
+
 // startAndHealthcheck starts a container and runs its healthcheck.
 // Returns (containerStartDuration, healthCheckDuration, error).
 func (m *Manager) startAndHealthcheck(ctx context.Context, service model.Service, imageName string) (time.Duration, time.Duration, error) {
@@ -661,6 +666,7 @@ func (m *Manager) startAndHealthcheck(ctx context.Context, service model.Service
 	// Host config
 	hostCfg := &container.HostConfig{
 		NetworkMode: container.NetworkMode(m.networkName),
+		ShmSize:     serviceShmSize,
 	}
 
 	// Network config with alias

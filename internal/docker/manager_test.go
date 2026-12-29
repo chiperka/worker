@@ -154,6 +154,9 @@ func TestStartServices_SingleServiceNoHealthcheck(t *testing.T) {
 			return types.ImageInspect{}, nil, nil
 		},
 		ContainerCreateFn: func(ctx context.Context, config *container.Config, hostConfig *container.HostConfig, networkingConfig *network.NetworkingConfig, platform *ocispec.Platform, containerName string) (container.CreateResponse, error) {
+			if hostConfig.ShmSize != 256<<20 {
+				t.Errorf("expected 256 MB of /dev/shm, got %d", hostConfig.ShmSize)
+			}
 			createdContainers = append(createdContainers, containerName)
 			return container.CreateResponse{ID: "ctr-" + containerName}, nil
 		},
