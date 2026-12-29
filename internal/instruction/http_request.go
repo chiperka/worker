@@ -2,11 +2,13 @@ package instruction
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"chiperka-worker/internal/dag"
 	"chiperka-worker/internal/docker"
@@ -82,6 +84,14 @@ func (h *HTTPRequestHandler) Execute(ctx context.Context, ictx *Context, params 
 		return nil, fmt.Errorf("request failed: %w\n%s", err, string(stdout))
 	}
 
+	if len(outFiles[respHeadersPath]) == 0 {
+		// Every HTTP response has headers. Without them the response was lost on the
+		// way out of the container; an error makes the hub run the test again, while
+		// an empty response would fail its assertions.
+		ictx.Log("fail", "http_request", "", "The response was lost: curl's headers file is missing", "")
+		return nil, fmt.Errorf("the response to %s %s was lost: headers are missing", method, url)
+	}
+
 	statusCode, headers, body, err := buildHTTPResult(stdout, outFiles[respBodyPath], outFiles[respHeadersPath])
 	if err != nil {
 		return nil, err
@@ -102,22 +112,31 @@ func (h *HTTPRequestHandler) Execute(ctx context.Context, ictx *Context, params 
 		}
 	}
 
-	return &dag.StepResult{
-		Status: dag.StepCompleted,
-		Data: map[string]interface{}{
-			"status_code": float64(statusCode),
-			"headers":     headerMap,
-			"body":        body,
-		},
-	}, nil
+	return &dag.StepResult{Status: dag.StepCompleted, Data: responseData(statusCode, headerMap, body)}, nil
+}
+
+// maxBinaryBody limits the binary responses reported to the hub in full.
+const maxBinaryBody = 10 << 20
+
+// responseData builds the step output. The assertions read the raw bytes of
+// "body"; JSON on the way to the hub replaces the bytes that are not valid UTF-8,
+// so a binary body (PDF, image, spreadsheet) also goes along as base64.
+func responseData(statusCode int, headers map[string]interface{}, body string) map[string]interface{} {
+	data := map[string]interface{}{
+		"status_code": float64(statusCode),
+		"headers":     headers,
+		"body":        body,
+		"body_size":   float64(len(body)),
+	}
+	if len(body) <= maxBinaryBody && !utf8.ValidString(body) {
+		data["body_base64"] = base64.StdEncoding.EncodeToString([]byte(body))
+	}
+	return data
 }
 
 // buildHTTPResult assembles the (status, headers, body) triple from the three
 // pieces curl produces when invoked with `-w "%{http_code}" -o <body> -D
-// <headers>`. body is returned as a Go string — note that DAG step results
-// JSON-marshal their data, so true binary bodies (PDF, etc.) still cannot
-// round-trip through this handler intact. For binary HTTP responses, prefer
-// the CLI snapshot path.
+// <headers>`. body holds the raw bytes of the response, see responseData.
 func buildHTTPResult(stdout, bodyFile, headersFile []byte) (int, http.Header, string, error) {
 	statusCode, err := strconv.Atoi(strings.TrimSpace(string(stdout)))
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -945,11 +946,13 @@ func (m *Manager) RunInNetworkAndCopyOut(ctx context.Context, image string, comm
 
 	outFiles = make(map[string][]byte, len(outPaths))
 	for _, p := range outPaths {
-		data, copyErr := copyFileFromContainer(ctx, m.client, resp.ID, p)
+		data, found, copyErr := m.copyOutFile(ctx, resp.ID, p)
 		if copyErr != nil {
-			continue
+			return stdoutBuf.Bytes(), outFiles, fmt.Errorf("failed to copy %s out of the container: %w", p, copyErr)
 		}
-		outFiles[p] = data
+		if found {
+			outFiles[p] = data
+		}
 	}
 
 	if exitCode != 0 {
@@ -960,6 +963,33 @@ func (m *Manager) RunInNetworkAndCopyOut(ctx context.Context, image string, comm
 	}
 	return stdoutBuf.Bytes(), outFiles, nil
 }
+
+// copyOutFile copies a file out of a container and tries again when Docker fails
+// under load. found is false when the command did not create the file, as curl
+// does for an empty response.
+func (m *Manager) copyOutFile(ctx context.Context, containerID, path string) (data []byte, found bool, err error) {
+	for attempt := 1; ; attempt++ {
+		data, err = copyFileFromContainer(ctx, m.client, containerID, path)
+		if err == nil {
+			return data, true, nil
+		}
+		if dockerclient.IsErrNotFound(err) || errors.Is(err, errNotInArchive) {
+			return nil, false, nil
+		}
+		if attempt == dockerRetryAttempts || ctx.Err() != nil {
+			return nil, false, err
+		}
+		m.logger.Warn(fmt.Sprintf("[%s] Copying %s out of a container failed, retrying: %v", m.testName, path, err))
+		select {
+		case <-time.After(dockerRetryBaseDelay * time.Duration(1<<(attempt-1))):
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
+	}
+}
+
+// errNotInArchive means that Docker answered, but without the requested file.
+var errNotInArchive = errors.New("file not found in container")
 
 // copyFileFromContainer extracts a single regular file from a stopped or
 // running container as raw bytes. Returns an error if the path is missing or
@@ -975,7 +1005,7 @@ func copyFileFromContainer(ctx context.Context, client DockerAPI, containerID, p
 	for {
 		header, err := tr.Next()
 		if err == io.EOF {
-			return nil, fmt.Errorf("file %q not found in container", path)
+			return nil, fmt.Errorf("%w: %s", errNotInArchive, path)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("failed to read tar entry: %w", err)
