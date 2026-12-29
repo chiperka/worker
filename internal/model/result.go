@@ -48,6 +48,20 @@ type ServiceResult struct {
 	ImageResolveDuration   time.Duration
 	ContainerStartDuration time.Duration
 	HealthCheckDuration    time.Duration
+	ImageInfo              *ImageInfo // nil when Docker did not describe the image
+}
+
+// ImageInfo describes the image a service ran from. It leaves out the image's
+// environment, which can hold secrets.
+type ImageInfo struct {
+	Digest       string   `json:"digest,omitempty"` // in the registry it was pulled from
+	Size         int64    `json:"size,omitempty"`
+	Created      string   `json:"created,omitempty"`
+	Platform     string   `json:"platform,omitempty"`
+	Layers       int      `json:"layers,omitempty"`
+	Entrypoint   []string `json:"entrypoint,omitempty"`
+	Command      []string `json:"command,omitempty"`
+	ExposedPorts []string `json:"exposed_ports,omitempty"`
 }
 
 // SetupResult holds the outcome of a single setup instruction.

@@ -428,6 +428,7 @@ func (m *Manager) StartServices(ctx context.Context, services []model.Service) (
 				Image:                  imageName,
 				Duration:               timings.ImageResolve + timings.ContainerStart + timings.HealthCheck,
 				ImageResolveDuration:   timings.ImageResolve,
+				ImageInfo:              m.imageInfo(ctx, svc.Image),
 				ContainerStartDuration: timings.ContainerStart,
 				HealthCheckDuration:    timings.HealthCheck,
 			}

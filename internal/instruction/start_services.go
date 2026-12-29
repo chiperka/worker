@@ -66,13 +66,17 @@ func (h *StartServicesHandler) Execute(ctx context.Context, ictx *Context, param
 	// Build output data
 	services := make(map[string]interface{})
 	for _, sr := range serviceResults {
-		services[sr.Name] = map[string]interface{}{
+		service := map[string]interface{}{
 			"image":                       sr.Image,
 			"duration_ms":                 sr.Duration.Milliseconds(),
 			"image_resolve_duration_ms":   sr.ImageResolveDuration.Milliseconds(),
 			"container_start_duration_ms": sr.ContainerStartDuration.Milliseconds(),
 			"health_check_duration_ms":    sr.HealthCheckDuration.Milliseconds(),
 		}
+		if sr.ImageInfo != nil {
+			service["image_info"] = sr.ImageInfo
+		}
+		services[sr.Name] = service
 	}
 
 	return &dag.StepResult{
